@@ -1,0 +1,851 @@
+import { useState, useEffect, useRef, useCallback } from "react";
+import { Search, TrendingUp, User, X, LogOut, Flame, ChevronRight, Heart, ExternalLink, Menu } from "lucide-react";
+
+// ─── CONSTANTS ────────────────────────────────────────────────────────────────
+const SPOTLIGHT_R = 280;
+const GOLD = "#C9A84C";
+
+const HERO_IMAGES = {
+  base: "https://images.unsplash.com/photo-1490481651871-ab68de25d43d?w=1600&q=90&fit=crop",
+  reveal: "https://images.unsplash.com/photo-1445205170230-053b83016050?w=1600&q=90&fit=crop",
+};
+
+const TRENDING_QUERIES = [
+  { label: "Jordan", emoji: "👟", sub: "Sneakers & Air" },
+  { label: "Balenciaga", emoji: "🖤", sub: "Luxury avant-garde" },
+  { label: "Y2K Fashion", emoji: "✨", sub: "Nostalgia aesthetic" },
+  { label: "Streetwear", emoji: "🏙️", sub: "Urban culture" },
+  { label: "Vintage Levi's", emoji: "👖", sub: "Denim heritage" },
+  { label: "Nike Tech", emoji: "⚡", sub: "Performance style" },
+];
+
+// ─── GOOGLE AUTH MOCK ──────────────────────────────────────────────────────────
+// NOTE: Para Google OAuth real necesitas Firebase/Google Cloud Console con tu dominio.
+// Aquí simulamos el flujo visual completo y funcional.
+function useGoogleAuth() {
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const signIn = useCallback(() => {
+    setLoading(true);
+    // Simula el popup de Google (reemplaza con Firebase signInWithPopup en producción)
+    setTimeout(() => {
+      setUser({
+        name: "Jesús",
+        email: "jesus@gmail.com",
+        photo: `https://ui-avatars.com/api/?name=Jesus&background=C9A84C&color=000&bold=true&size=64`,
+      });
+      setLoading(false);
+    }, 1200);
+  }, []);
+
+  const signOut = useCallback(() => {
+    setUser(null);
+  }, []);
+
+  return { user, loading, signIn, signOut };
+}
+
+// ─── REDDIT SEARCH ─────────────────────────────────────────────────────────────
+async function searchRedditFashion(query) {
+  const subs = ["streetwear", "malefashionadvice", "femalefashionadvice", "sneakers", "fashionadvice", "OUTFITS"];
+  const sub = subs[Math.floor(Math.random() * 3)]; // rotamos subs
+  const url = `https://www.reddit.com/r/${sub}/search.json?q=${encodeURIComponent(query)}&sort=top&limit=24&t=all&restrict_sr=1`;
+
+  const res = await fetch(url, { headers: { Accept: "application/json" } });
+  if (!res.ok) throw new Error("Reddit API error");
+  const data = await res.json();
+
+  return data.data.children
+    .map((p) => p.data)
+    .filter(
+      (p) =>
+        p.post_hint === "image" ||
+        (p.url && /\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(p.url)) ||
+        p.preview?.images?.[0]
+    )
+    .slice(0, 18)
+    .map((p) => ({
+      id: p.id,
+      title: p.title,
+      score: p.score,
+      image:
+        p.preview?.images?.[0]?.source?.url?.replace(/&amp;/g, "&") ||
+        p.url,
+      subreddit: p.subreddit,
+      permalink: `https://reddit.com${p.permalink}`,
+      author: p.author,
+    }));
+}
+
+// ─── REVEAL LAYER ─────────────────────────────────────────────────────────────
+function RevealLayer({ image, cursorX, cursorY }) {
+  const canvasRef = useRef(null);
+  const divRef = useRef(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const resize = () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const div = divRef.current;
+    if (!canvas || !div) return;
+
+    const ctx = canvas.getContext("2d");
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    const grad = ctx.createRadialGradient(cursorX, cursorY, 0, cursorX, cursorY, SPOTLIGHT_R);
+    grad.addColorStop(0, "rgba(255,255,255,1)");
+    grad.addColorStop(0.35, "rgba(255,255,255,1)");
+    grad.addColorStop(0.6, "rgba(255,255,255,0.7)");
+    grad.addColorStop(0.78, "rgba(255,255,255,0.3)");
+    grad.addColorStop(0.9, "rgba(255,255,255,0.08)");
+    grad.addColorStop(1, "rgba(255,255,255,0)");
+
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cursorX, cursorY, SPOTLIGHT_R, 0, Math.PI * 2);
+    ctx.fill();
+
+    const dataUrl = canvas.toDataURL();
+    div.style.maskImage = `url(${dataUrl})`;
+    div.style.webkitMaskImage = `url(${dataUrl})`;
+    div.style.maskSize = "100% 100%";
+    div.style.webkitMaskSize = "100% 100%";
+  }, [cursorX, cursorY]);
+
+  return (
+    <>
+      <canvas ref={canvasRef} style={{ display: "none", position: "absolute" }} />
+      <div
+        ref={divRef}
+        style={{
+          position: "absolute",
+          inset: 0,
+          backgroundImage: `url(${image})`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+          backgroundRepeat: "no-repeat",
+          zIndex: 30,
+          pointerEvents: "none",
+        }}
+      />
+    </>
+  );
+}
+
+// ─── NAV ──────────────────────────────────────────────────────────────────────
+function Nav({ user, loading, onSignIn, onSignOut, onSearch }) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [navQuery, setNavQuery] = useState("");
+
+  return (
+    <nav
+      style={{
+        position: "fixed",
+        top: 0,
+        left: 0,
+        right: 0,
+        zIndex: 200,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        padding: "16px 20px",
+        background: "linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, transparent 100%)",
+      }}
+    >
+      {/* LOGO */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <svg width="28" height="28" viewBox="0 0 28 28" fill="none">
+          <polygon points="14,2 26,24 2,24" fill={GOLD} />
+          <circle cx="14" cy="14" r="4" fill="#000" />
+        </svg>
+        <span style={{ color: "#fff", fontSize: 22, fontFamily: "'Playfair Display', serif", fontStyle: "italic", letterSpacing: "-0.03em" }}>
+          Jesús Moda
+        </span>
+      </div>
+
+      {/* CENTER NAV PILL — desktop */}
+      <div
+        className="nav-pill"
+        style={{
+          display: "flex",
+          gap: 4,
+          background: "rgba(255,255,255,0.12)",
+          backdropFilter: "blur(12px)",
+          border: "1px solid rgba(255,255,255,0.2)",
+          borderRadius: 999,
+          padding: "6px 8px",
+          alignItems: "center",
+        }}
+      >
+        {["Inicio", "Trending", "Marcas", "Outfits"].map((item, i) => (
+          <button
+            key={item}
+            style={{
+              color: i === 0 ? "#fff" : "rgba(255,255,255,0.7)",
+              background: i === 0 ? "rgba(255,255,255,0.18)" : "transparent",
+              border: "none",
+              borderRadius: 999,
+              padding: "6px 16px",
+              fontSize: 13,
+              fontWeight: 500,
+              cursor: "pointer",
+              fontFamily: "'Inter', sans-serif",
+              transition: "all 0.2s",
+            }}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+
+      {/* RIGHT — login/perfil */}
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        {user ? (
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <img src={user.photo} alt="avatar" style={{ width: 34, height: 34, borderRadius: "50%", border: `2px solid ${GOLD}` }} />
+            <span style={{ color: "#fff", fontSize: 13, fontFamily: "'Inter',sans-serif" }}>{user.name}</span>
+            <button
+              onClick={onSignOut}
+              style={{ background: "transparent", border: "none", cursor: "pointer", color: "rgba(255,255,255,0.6)", padding: 4 }}
+            >
+              <LogOut size={16} />
+            </button>
+          </div>
+        ) : (
+          <button
+            onClick={onSignIn}
+            disabled={loading}
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 8,
+              background: "#fff",
+              color: "#111",
+              border: "none",
+              borderRadius: 999,
+              padding: "9px 20px",
+              fontSize: 13,
+              fontWeight: 600,
+              cursor: "pointer",
+              fontFamily: "'Inter',sans-serif",
+              opacity: loading ? 0.7 : 1,
+              transition: "all 0.2s",
+            }}
+          >
+            {loading ? (
+              <span style={{ display: "inline-block", width: 14, height: 14, border: "2px solid #999", borderTopColor: "#111", borderRadius: "50%", animation: "spin 0.7s linear infinite" }} />
+            ) : (
+              <svg width="16" height="16" viewBox="0 0 48 48"><path fill="#4285F4" d="M44.5 20H24v8.5h11.8C34.7 33.9 29.1 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 5.9 1.1 8.1 2.9l6-6C34.6 5.1 29.6 3 24 3 12.4 3 3 12.4 3 24s9.4 21 21 21c10.5 0 20-7.7 20-21 0-1.4-.1-2.7-.5-4z"/><path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16.5 19.2 14 24 14c3.1 0 5.9 1.1 8.1 2.9l6-6C34.6 5.1 29.6 3 24 3c-7.6 0-14.2 4.5-17.7 11.7z"/><path fill="#FBBC05" d="M24 45c5.5 0 10.5-1.8 14.4-5l-6.7-5.3C29.7 36.1 27 37 24 37c-5 0-9.3-2.9-11.3-7.1l-6.9 5.3C9.7 40.4 16.4 45 24 45z"/><path fill="#EA4335" d="M44.5 20H24v8.5h11.8c-.7 2.3-2 4.3-3.7 5.7l6.7 5.3c3.9-3.6 6.2-8.9 6.2-15.5 0-1.4-.1-2.7-.5-4z"/></svg>
+            )}
+            {loading ? "Entrando…" : "Iniciar sesión"}
+          </button>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+// ─── HERO ─────────────────────────────────────────────────────────────────────
+function Hero({ cursorPos, onSearch }) {
+  const [query, setQuery] = useState("");
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    if (query.trim()) onSearch(query.trim());
+  };
+
+  return (
+    <section
+      style={{
+        position: "relative",
+        width: "100%",
+        height: "100dvh",
+        overflow: "hidden",
+        background: "#000",
+      }}
+    >
+      {/* BASE IMAGE */}
+      <div
+        className="hero-zoom"
+        style={{
+          position: "absolute",
+          inset: 0,
+          backgroundImage: `url(${HERO_IMAGES.base})`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+          zIndex: 10,
+        }}
+      />
+
+      {/* DARK OVERLAY */}
+      <div style={{ position: "absolute", inset: 0, background: "rgba(0,0,0,0.45)", zIndex: 20 }} />
+
+      {/* REVEAL LAYER */}
+      <RevealLayer image={HERO_IMAGES.reveal} cursorX={cursorPos.x} cursorY={cursorPos.y} />
+
+      {/* GOLD GRAIN OVERLAY */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          zIndex: 40,
+          pointerEvents: "none",
+          background: `radial-gradient(ellipse at 50% 100%, rgba(201,168,76,0.08) 0%, transparent 70%)`,
+        }}
+      />
+
+      {/* HEADING */}
+      <div
+        style={{
+          position: "absolute",
+          top: "13%",
+          left: 0,
+          right: 0,
+          zIndex: 50,
+          display: "flex",
+          flexDirection: "column",
+          alignItems: "center",
+          textAlign: "center",
+          padding: "0 20px",
+          pointerEvents: "none",
+        }}
+      >
+        <h1 style={{ color: "#fff", lineHeight: 0.92, margin: 0 }}>
+          <span
+            className="hero-anim hero-reveal"
+            style={{
+              display: "block",
+              fontFamily: "'Playfair Display', serif",
+              fontStyle: "italic",
+              fontWeight: 500,
+              fontSize: "clamp(48px, 9vw, 108px)",
+              letterSpacing: "-0.05em",
+              animationDelay: "0.2s",
+            }}
+          >
+            Viste tu
+          </span>
+          <span
+            className="hero-anim hero-reveal"
+            style={{
+              display: "block",
+              fontFamily: "'Inter', sans-serif",
+              fontWeight: 700,
+              fontSize: "clamp(48px, 9vw, 108px)",
+              letterSpacing: "-0.08em",
+              marginTop: "-4px",
+              animationDelay: "0.38s",
+            }}
+          >
+            identidad
+          </span>
+        </h1>
+
+        <p
+          className="hero-anim hero-fade"
+          style={{
+            color: "rgba(255,255,255,0.65)",
+            fontSize: "clamp(14px, 2vw, 17px)",
+            marginTop: 24,
+            maxWidth: 440,
+            lineHeight: 1.6,
+            fontFamily: "'Inter',sans-serif",
+            fontWeight: 300,
+            animationDelay: "0.55s",
+          }}
+        >
+          Descubre moda real desde Reddit — fotos auténticas, outfits reales, marcas que mueven cultura.
+        </p>
+
+        {/* SEARCH BAR */}
+        <form
+          className="hero-anim hero-fade"
+          style={{ animationDelay: "0.7s", marginTop: 36, width: "100%", maxWidth: 520, pointerEvents: "all" }}
+          onSubmit={handleSubmit}
+        >
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              background: "rgba(255,255,255,0.1)",
+              backdropFilter: "blur(16px)",
+              border: "1px solid rgba(255,255,255,0.25)",
+              borderRadius: 999,
+              padding: "6px 6px 6px 22px",
+              gap: 8,
+            }}
+          >
+            <Search size={18} color="rgba(255,255,255,0.5)" style={{ flexShrink: 0 }} />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Jordan, Balenciaga, Y2K, streetwear…"
+              style={{
+                flex: 1,
+                background: "transparent",
+                border: "none",
+                outline: "none",
+                color: "#fff",
+                fontSize: 15,
+                fontFamily: "'Inter',sans-serif",
+                fontWeight: 400,
+              }}
+            />
+            <button
+              type="submit"
+              style={{
+                background: GOLD,
+                color: "#000",
+                border: "none",
+                borderRadius: 999,
+                padding: "10px 24px",
+                fontSize: 14,
+                fontWeight: 700,
+                cursor: "pointer",
+                fontFamily: "'Inter',sans-serif",
+                transition: "all 0.2s",
+                flexShrink: 0,
+                letterSpacing: "-0.02em",
+              }}
+            >
+              Buscar
+            </button>
+          </div>
+        </form>
+
+        {/* QUICK TAGS */}
+        <div
+          className="hero-anim hero-fade"
+          style={{ animationDelay: "0.85s", display: "flex", gap: 8, marginTop: 16, flexWrap: "wrap", justifyContent: "center", pointerEvents: "all" }}
+        >
+          {["Jordan", "Balenciaga", "Y2K", "Streetwear", "Nike"].map((tag) => (
+            <button
+              key={tag}
+              onClick={() => onSearch(tag)}
+              style={{
+                background: "rgba(255,255,255,0.1)",
+                border: "1px solid rgba(255,255,255,0.2)",
+                color: "rgba(255,255,255,0.8)",
+                borderRadius: 999,
+                padding: "5px 14px",
+                fontSize: 12,
+                fontFamily: "'Inter',sans-serif",
+                cursor: "pointer",
+                transition: "all 0.2s",
+                fontWeight: 500,
+              }}
+            >
+              #{tag}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* BOTTOM LEFT */}
+      <div
+        className="hero-anim hero-fade"
+        style={{
+          position: "absolute",
+          bottom: 52,
+          left: 48,
+          zIndex: 50,
+          maxWidth: 240,
+          animationDelay: "0.8s",
+        }}
+      >
+        <p style={{ color: "rgba(255,255,255,0.6)", fontSize: 12, lineHeight: 1.7, fontFamily: "'Inter',sans-serif", fontWeight: 300 }}>
+          Imágenes reales de comunidades de moda en Reddit. Sin filtros, sin marcas pagadas.
+        </p>
+      </div>
+
+      {/* BOTTOM RIGHT */}
+      <div
+        className="hero-anim hero-fade"
+        style={{
+          position: "absolute",
+          bottom: 40,
+          right: 48,
+          zIndex: 50,
+          animationDelay: "0.95s",
+          display: "flex",
+          alignItems: "center",
+          gap: 6,
+        }}
+      >
+        <div style={{ width: 6, height: 6, borderRadius: "50%", background: GOLD }} />
+        <span style={{ color: "rgba(255,255,255,0.5)", fontSize: 12, fontFamily: "'Inter',sans-serif" }}>
+          Comunidad · Reddit · Real
+        </span>
+      </div>
+    </section>
+  );
+}
+
+// ─── TRENDING SECTION ─────────────────────────────────────────────────────────
+function TrendingSection({ onSearch }) {
+  return (
+    <section style={{ background: "#0a0a0a", padding: "80px 48px" }}>
+      <div style={{ maxWidth: 1200, margin: "0 auto" }}>
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 40 }}>
+          <div>
+            <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 8 }}>
+              <Flame size={18} color={GOLD} />
+              <span style={{ color: GOLD, fontSize: 11, fontWeight: 700, letterSpacing: "0.12em", textTransform: "uppercase", fontFamily: "'Inter',sans-serif" }}>
+                Ahora mismo
+              </span>
+            </div>
+            <h2 style={{ color: "#fff", fontFamily: "'Playfair Display',serif", fontStyle: "italic", fontSize: "clamp(28px,4vw,48px)", fontWeight: 500, margin: 0, letterSpacing: "-0.04em" }}>
+              Tendencias
+            </h2>
+          </div>
+          <button style={{ display: "flex", alignItems: "center", gap: 4, color: "rgba(255,255,255,0.4)", background: "transparent", border: "none", cursor: "pointer", fontSize: 13, fontFamily: "'Inter',sans-serif" }}>
+            Ver todo <ChevronRight size={15} />
+          </button>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 12 }}>
+          {TRENDING_QUERIES.map((t, i) => (
+            <button
+              key={t.label}
+              onClick={() => onSearch(t.label)}
+              style={{
+                background: "rgba(255,255,255,0.04)",
+                border: "1px solid rgba(255,255,255,0.08)",
+                borderRadius: 16,
+                padding: "20px 20px",
+                cursor: "pointer",
+                textAlign: "left",
+                transition: "all 0.25s",
+                display: "flex",
+                flexDirection: "column",
+                gap: 6,
+              }}
+            >
+              <span style={{ fontSize: 28 }}>{t.emoji}</span>
+              <span style={{ color: "#fff", fontSize: 15, fontWeight: 600, fontFamily: "'Inter',sans-serif" }}>{t.label}</span>
+              <span style={{ color: "rgba(255,255,255,0.4)", fontSize: 12, fontFamily: "'Inter',sans-serif" }}>{t.sub}</span>
+              <div style={{ marginTop: 4, width: 24, height: 2, background: GOLD, borderRadius: 2 }} />
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ─── RESULTS SECTION ─────────────────────────────────────────────────────────
+function ResultsSection({ query, results, loading, error, onClose }) {
+  const [liked, setLiked] = useState({});
+
+  if (!query) return null;
+
+  return (
+    <section style={{ background: "#080808", padding: "60px 32px", minHeight: "60vh" }}>
+      <div style={{ maxWidth: 1280, margin: "0 auto" }}>
+        {/* Header */}
+        <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 36 }}>
+          <div>
+            <p style={{ color: "rgba(255,255,255,0.4)", fontSize: 12, fontFamily: "'Inter',sans-serif", marginBottom: 4 }}>
+              Resultados de Reddit para
+            </p>
+            <h2 style={{ color: "#fff", fontFamily: "'Playfair Display',serif", fontStyle: "italic", fontSize: "clamp(24px,4vw,42px)", margin: 0, letterSpacing: "-0.04em" }}>
+              "{query}"
+            </h2>
+          </div>
+          <button onClick={onClose} style={{ display: "flex", alignItems: "center", gap: 6, background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 999, padding: "8px 16px", color: "rgba(255,255,255,0.5)", cursor: "pointer", fontSize: 13, fontFamily: "'Inter',sans-serif" }}>
+            <X size={14} /> Limpiar
+          </button>
+        </div>
+
+        {/* States */}
+        {loading && (
+          <div style={{ display: "flex", justifyContent: "center", alignItems: "center", minHeight: 300, gap: 12, color: "rgba(255,255,255,0.3)", fontFamily: "'Inter',sans-serif" }}>
+            <div style={{ width: 20, height: 20, border: `2px solid rgba(255,255,255,0.1)`, borderTopColor: GOLD, borderRadius: "50%", animation: "spin 0.8s linear infinite" }} />
+            Buscando en Reddit…
+          </div>
+        )}
+
+        {error && (
+          <div style={{ textAlign: "center", color: "rgba(255,255,255,0.3)", fontFamily: "'Inter',sans-serif", padding: "60px 0" }}>
+            <p style={{ fontSize: 32, marginBottom: 12 }}>⚠️</p>
+            <p>Error al cargar resultados. Reddit puede estar limitando las peticiones. Intenta de nuevo.</p>
+          </div>
+        )}
+
+        {!loading && !error && results.length === 0 && (
+          <div style={{ textAlign: "center", color: "rgba(255,255,255,0.3)", fontFamily: "'Inter',sans-serif", padding: "60px 0" }}>
+            <p style={{ fontSize: 32, marginBottom: 12 }}>🔍</p>
+            <p>No se encontraron imágenes para "{query}" en Reddit.</p>
+            <p style={{ fontSize: 13, marginTop: 8 }}>Prueba con: Jordan, Nike, streetwear, Balenciaga…</p>
+          </div>
+        )}
+
+        {/* GRID */}
+        {!loading && !error && results.length > 0 && (
+          <div
+            style={{
+              columns: "repeat(auto-fill, minmax(240px, 1fr))",
+              columnGap: 12,
+              rowGap: 12,
+            }}
+          >
+            {results.map((post) => (
+              <div
+                key={post.id}
+                style={{
+                  breakInside: "avoid",
+                  marginBottom: 12,
+                  borderRadius: 14,
+                  overflow: "hidden",
+                  position: "relative",
+                  background: "#111",
+                  border: "1px solid rgba(255,255,255,0.06)",
+                  cursor: "pointer",
+                  display: "block",
+                }}
+              >
+                <img
+                  src={post.image}
+                  alt={post.title}
+                  loading="lazy"
+                  style={{ width: "100%", display: "block", objectFit: "cover" }}
+                  onError={(e) => { e.target.parentElement.style.display = "none"; }}
+                />
+                {/* OVERLAY */}
+                <div
+                  className="card-overlay"
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    background: "linear-gradient(to top, rgba(0,0,0,0.85) 0%, transparent 50%)",
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "flex-end",
+                    padding: 14,
+                    opacity: 0,
+                    transition: "opacity 0.25s",
+                  }}
+                  onMouseEnter={(e) => e.currentTarget.style.opacity = 1}
+                  onMouseLeave={(e) => e.currentTarget.style.opacity = 0}
+                >
+                  <p style={{ color: "#fff", fontSize: 12, fontFamily: "'Inter',sans-serif", lineHeight: 1.4, margin: 0, marginBottom: 8 }}>
+                    {post.title.length > 60 ? post.title.slice(0, 57) + "…" : post.title}
+                  </p>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                    <span style={{ color: GOLD, fontSize: 11, fontWeight: 600 }}>r/{post.subreddit}</span>
+                    <div style={{ display: "flex", gap: 8 }}>
+                      <button
+                        onClick={() => setLiked(prev => ({ ...prev, [post.id]: !prev[post.id] }))}
+                        style={{ background: "transparent", border: "none", cursor: "pointer", padding: 2 }}
+                      >
+                        <Heart size={15} fill={liked[post.id] ? GOLD : "none"} color={liked[post.id] ? GOLD : "#fff"} />
+                      </button>
+                      <a href={post.permalink} target="_blank" rel="noopener noreferrer" style={{ color: "#fff", display: "flex", alignItems: "center" }}>
+                        <ExternalLink size={14} />
+                      </a>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+// ─── PROFILE PANEL ────────────────────────────────────────────────────────────
+function ProfilePanel({ user, onSignIn, onSignOut }) {
+  if (!user) {
+    return (
+      <section style={{ background: "#0d0d0d", padding: "60px 48px", borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+        <div style={{ maxWidth: 480, margin: "0 auto", textAlign: "center" }}>
+          <User size={40} color="rgba(255,255,255,0.15)" style={{ marginBottom: 20 }} />
+          <h3 style={{ color: "#fff", fontFamily: "'Playfair Display',serif", fontStyle: "italic", fontSize: 28, margin: "0 0 12px" }}>
+            Tu perfil
+          </h3>
+          <p style={{ color: "rgba(255,255,255,0.4)", fontSize: 14, fontFamily: "'Inter',sans-serif", lineHeight: 1.6, marginBottom: 28 }}>
+            Inicia sesión con Google para guardar tus looks favoritos y seguir las tendencias que más te gustan.
+          </p>
+          <button
+            onClick={onSignIn}
+            style={{ display: "inline-flex", alignItems: "center", gap: 10, background: "#fff", color: "#111", border: "none", borderRadius: 999, padding: "12px 28px", fontSize: 14, fontWeight: 600, cursor: "pointer", fontFamily: "'Inter',sans-serif" }}
+          >
+            <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#4285F4" d="M44.5 20H24v8.5h11.8C34.7 33.9 29.1 37 24 37c-7.2 0-13-5.8-13-13s5.8-13 13-13c3.1 0 5.9 1.1 8.1 2.9l6-6C34.6 5.1 29.6 3 24 3 12.4 3 3 12.4 3 24s9.4 21 21 21c10.5 0 20-7.7 20-21 0-1.4-.1-2.7-.5-4z"/><path fill="#34A853" d="M6.3 14.7l7 5.1C15.1 16.5 19.2 14 24 14c3.1 0 5.9 1.1 8.1 2.9l6-6C34.6 5.1 29.6 3 24 3c-7.6 0-14.2 4.5-17.7 11.7z"/><path fill="#FBBC05" d="M24 45c5.5 0 10.5-1.8 14.4-5l-6.7-5.3C29.7 36.1 27 37 24 37c-5 0-9.3-2.9-11.3-7.1l-6.9 5.3C9.7 40.4 16.4 45 24 45z"/><path fill="#EA4335" d="M44.5 20H24v8.5h11.8c-.7 2.3-2 4.3-3.7 5.7l6.7 5.3c3.9-3.6 6.2-8.9 6.2-15.5 0-1.4-.1-2.7-.5-4z"/></svg>
+            Entrar con Google
+          </button>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section style={{ background: "#0d0d0d", padding: "60px 48px", borderTop: "1px solid rgba(255,255,255,0.05)" }}>
+      <div style={{ maxWidth: 480, margin: "0 auto", textAlign: "center" }}>
+        <img src={user.photo} alt="avatar" style={{ width: 72, height: 72, borderRadius: "50%", border: `3px solid ${GOLD}`, marginBottom: 16 }} />
+        <h3 style={{ color: "#fff", fontFamily: "'Playfair Display',serif", fontStyle: "italic", fontSize: 26, margin: "0 0 6px" }}>
+          Hola, {user.name}
+        </h3>
+        <p style={{ color: "rgba(255,255,255,0.4)", fontSize: 13, fontFamily: "'Inter',sans-serif", marginBottom: 28 }}>{user.email}</p>
+        <div style={{ display: "flex", justifyContent: "center", gap: 32, marginBottom: 32 }}>
+          {[["0", "Guardados"], ["0", "Looks"], ["0", "Seguidos"]].map(([n, l]) => (
+            <div key={l} style={{ textAlign: "center" }}>
+              <div style={{ color: "#fff", fontSize: 22, fontWeight: 700, fontFamily: "'Inter',sans-serif" }}>{n}</div>
+              <div style={{ color: "rgba(255,255,255,0.35)", fontSize: 12, fontFamily: "'Inter',sans-serif" }}>{l}</div>
+            </div>
+          ))}
+        </div>
+        <button
+          onClick={onSignOut}
+          style={{ display: "inline-flex", alignItems: "center", gap: 8, background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.1)", color: "rgba(255,255,255,0.5)", borderRadius: 999, padding: "10px 22px", fontSize: 13, fontFamily: "'Inter',sans-serif", cursor: "pointer" }}
+        >
+          <LogOut size={14} /> Cerrar sesión
+        </button>
+      </div>
+    </section>
+  );
+}
+
+// ─── MAIN APP ─────────────────────────────────────────────────────────────────
+export default function JesusModa() {
+  const { user, loading: authLoading, signIn, signOut } = useGoogleAuth();
+  const [cursorPos, setCursorPos] = useState({ x: -999, y: -999 });
+  const [searchQuery, setSearchQuery] = useState("");
+  const [results, setResults] = useState([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+
+  const mouseRef = useRef({ x: -999, y: -999 });
+  const smoothRef = useRef({ x: -999, y: -999 });
+  const rafRef = useRef(null);
+
+  // Cursor tracking + smoothing
+  useEffect(() => {
+    const onMove = (e) => {
+      mouseRef.current = { x: e.clientX, y: e.clientY };
+    };
+    window.addEventListener("mousemove", onMove);
+
+    const tick = () => {
+      smoothRef.current.x += (mouseRef.current.x - smoothRef.current.x) * 0.1;
+      smoothRef.current.y += (mouseRef.current.y - smoothRef.current.y) * 0.1;
+      setCursorPos({ x: smoothRef.current.x, y: smoothRef.current.y });
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+
+    return () => {
+      window.removeEventListener("mousemove", onMove);
+      cancelAnimationFrame(rafRef.current);
+    };
+  }, []);
+
+  // Search handler
+  const handleSearch = useCallback(async (q) => {
+    setSearchQuery(q);
+    setSearchLoading(true);
+    setSearchError(false);
+    setResults([]);
+    window.scrollTo({ top: window.innerHeight * 0.8, behavior: "smooth" });
+    try {
+      const data = await searchRedditFashion(q);
+      setResults(data);
+    } catch {
+      setSearchError(true);
+    } finally {
+      setSearchLoading(false);
+    }
+  }, []);
+
+  return (
+    <div style={{ fontFamily: "'Inter', sans-serif", background: "#080808", minHeight: "100vh" }}>
+      <style>{`
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@1,400;1,500;1,600&display=swap');
+
+        @keyframes heroReveal {
+          0%  { opacity:0; transform:translateY(28px); filter:blur(12px); }
+          100%{ opacity:1; transform:translateY(0);    filter:blur(0);    }
+        }
+        @keyframes heroFadeUp {
+          0%  { opacity:0; transform:translateY(20px); }
+          100%{ opacity:1; transform:translateY(0);    }
+        }
+        @keyframes heroZoom {
+          0%  { transform:scale(1.1); }
+          100%{ transform:scale(1);   }
+        }
+        @keyframes spin { to { transform:rotate(360deg); } }
+
+        .hero-anim { opacity:0; animation-fill-mode:forwards; animation-timing-function:cubic-bezier(0.16,1,0.3,1); }
+        .hero-reveal { animation-name:heroReveal; animation-duration:1.1s; }
+        .hero-fade   { animation-name:heroFadeUp; animation-duration:1s; }
+        .hero-zoom   { animation:heroZoom 2s cubic-bezier(0.16,1,0.3,1) forwards; }
+
+        .card-overlay { opacity:0; transition:opacity 0.25s; }
+        div:hover > .card-overlay { opacity:1 !important; }
+
+        @media (max-width: 768px) {
+          .nav-pill { display:none !important; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .hero-anim, .hero-zoom { animation:none; opacity:1; }
+        }
+
+        * { box-sizing:border-box; margin:0; padding:0; }
+        ::-webkit-scrollbar { width:6px; }
+        ::-webkit-scrollbar-track { background:#080808; }
+        ::-webkit-scrollbar-thumb { background:#222; border-radius:3px; }
+      `}</style>
+
+      <Nav
+        user={user}
+        loading={authLoading}
+        onSignIn={signIn}
+        onSignOut={signOut}
+        onSearch={handleSearch}
+      />
+
+      <Hero cursorPos={cursorPos} onSearch={handleSearch} />
+
+      <TrendingSection onSearch={handleSearch} />
+
+      <ResultsSection
+        query={searchQuery}
+        results={results}
+        loading={searchLoading}
+        error={searchError}
+        onClose={() => { setSearchQuery(""); setResults([]); }}
+      />
+
+      <ProfilePanel user={user} onSignIn={signIn} onSignOut={signOut} />
+
+      {/* FOOTER */}
+      <footer style={{ background: "#050505", padding: "32px 48px", borderTop: "1px solid rgba(255,255,255,0.04)", textAlign: "center" }}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 8, marginBottom: 12 }}>
+          <svg width="18" height="18" viewBox="0 0 28 28" fill="none">
+            <polygon points="14,2 26,24 2,24" fill={GOLD} />
+            <circle cx="14" cy="14" r="3" fill="#050505" />
+          </svg>
+          <span style={{ color: "rgba(255,255,255,0.4)", fontFamily: "'Playfair Display',serif", fontStyle: "italic", fontSize: 16 }}>
+            Jesús Moda
+          </span>
+        </div>
+        <p style={{ color: "rgba(255,255,255,0.2)", fontSize: 11, fontFamily: "'Inter',sans-serif" }}>
+          Imágenes provenientes de Reddit · Solo con fines informativos · © 2026
+        </p>
+      </footer>
+    </div>
+  );
+}
